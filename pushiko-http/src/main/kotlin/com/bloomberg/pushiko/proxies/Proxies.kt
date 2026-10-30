@@ -16,15 +16,31 @@
 
 package com.bloomberg.pushiko.proxies
 
+import com.bloomberg.pushiko.http.IHttpClientProperties
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.URI
 
+/**
+ * Returns the first supported system proxy for [host], or null when a direct connection is preferred.
+ * The result is a snapshot; long-lived clients must select again when opening replacement connections.
+ */
 public fun systemHttpsProxyAddress(host: String): InetSocketAddress? = URI("https", host, null, null).httpProxyAddress()
 
-private fun URI.httpProxyAddress() = ProxySelector.getDefault().select(this).firstOrNull {
-    Proxy.Type.HTTP === it.type() && it.address().run { this is InetSocketAddress && isUnresolved }
+private fun URI.httpProxyAddress() = ProxySelector.getDefault()?.select(this)?.firstOrNull {
+    Proxy.Type.HTTP === it.type() || Proxy.Type.DIRECT === it.type()
 }?.let {
-    it.address() as InetSocketAddress
+    it.address() as? InetSocketAddress
+}
+
+internal class SystemProxyHttpProperties(
+    private val properties: IHttpClientProperties,
+    private val host: String
+) : IHttpClientProperties by properties {
+    internal val hasExplicitProxy: Boolean
+        get() = properties.unresolvedProxyAddress != null
+
+    override val unresolvedProxyAddress: InetSocketAddress?
+        get() = properties.unresolvedProxyAddress ?: systemHttpsProxyAddress(host)
 }

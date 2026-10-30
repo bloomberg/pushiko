@@ -21,6 +21,7 @@ import com.bloomberg.pushiko.http.HttpClientProperties.Companion.OptionalHttpPro
 import com.bloomberg.pushiko.http.netty.EventLoopGroups.sharedEventLoopGroup
 import com.bloomberg.pushiko.http.netty.EventLoopGroups.sharedSingleEventLoopGroup
 import com.bloomberg.pushiko.http.netty.http2.newHttp2SslContext
+import com.bloomberg.pushiko.proxies.SystemProxyHttpProperties
 import io.netty.handler.ssl.OpenSsl
 import io.netty.handler.ssl.SslContext
 import io.netty.handler.ssl.SslProvider
@@ -56,6 +57,11 @@ public class HttpClientBuilder internal constructor() {
     public var port: Int = 443
     public var requiresAlpn: Boolean = true
     public var httpProperties: HttpClientProperties? = null
+    /**
+     * Consults the JVM proxy selector for each new connection. An explicit proxy address in [httpProperties]
+     * takes precedence. Disabled by default for the HTTP client; enabled by the APNs and FCM clients.
+     */
+    public var useSystemProxy: Boolean = false
     public var monitorConnectionHealth: Boolean = false
     public var eventLoopGroupType: EventLoopGroupType? = null
 
@@ -108,7 +114,13 @@ public class HttpClientBuilder internal constructor() {
         InetSocketAddress.createUnresolved(host.toString(), port),
         sslContext,
         eventLoopGroupType?.eventLoopGroup() ?: sharedEventLoopGroup,
-        httpProperties ?: OptionalHttpProperties(),
+        (httpProperties ?: OptionalHttpProperties()).let {
+            if (useSystemProxy) {
+                SystemProxyHttpProperties(it, host.toString())
+            } else {
+                it
+            }
+        },
         concurrentRequestWaterMark,
         httpLogger
     )

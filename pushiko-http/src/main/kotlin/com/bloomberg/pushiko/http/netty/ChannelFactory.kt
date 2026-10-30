@@ -39,6 +39,7 @@
 package com.bloomberg.pushiko.http.netty
 
 import com.bloomberg.pushiko.commons.slf4j.Logger
+import com.bloomberg.pushiko.proxies.SystemProxyHttpProperties
 import com.bloomberg.pushiko.http.IHttpClientProperties
 import com.bloomberg.pushiko.http.exceptions.ChannelInactiveException
 import com.bloomberg.pushiko.netty.ktx.awaitKt
@@ -60,6 +61,7 @@ import io.netty.util.AttributeKey
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.update
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -115,9 +117,14 @@ internal class ChannelFactory(
 
     private val addressResolverGroup: AddressResolverGroup<out SocketAddress> = RoundRobinDnsAddressResolverGroup(
         eventLoopGroup.datagramChannelClass(), DefaultDnsServerAddressStreamProvider.INSTANCE)
-    private val proxyHandlerFactory: ProxyHandlerFactory? = httpProperties.unresolvedProxyAddress?.let {
-        val eventLoop = eventLoopGroup.next()
-        HttpProxyHandlerFactory(eventLoop, addressResolverGroup.getResolver(eventLoop), it)
+    private val proxyHandlerFactory: ProxyHandlerFactory = HttpProxyHandlerFactory(
+        addressResolverGroup.getResolver(eventLoopGroup.next()),
+        // A system selection is fresh for this connection; preserve its resolved address, including OS-specific DNS.
+        refreshResolvedHostnames = httpProperties !is SystemProxyHttpProperties ||
+            httpProperties.hasExplicitProxy
+    ) {
+        // System selectors can perform blocking work, including evaluating PAC configuration.
+        withContext(Dispatchers.IO) { httpProperties.unresolvedProxyAddress }
     }
     private val currentMinimumDelayMillis = atomic(0L)
     private val bootstrapTemplate = Bootstrap().apply {
@@ -177,7 +184,14 @@ internal class ChannelFactory(
                         connectFuture.cancel(false)
                         connectFuture.channel().apply {
                             attr(channelContinuationAttributeKey).compareAndSet(continuation, null)
-                            close()
+                            // Creation has not completed: bypass TLS close-notify, which can otherwise wait behind
+                            // a proxy CONNECT that never finishes. Channel inactivity still cleans up all handlers.
+                            val firstContext = pipeline().firstContext()
+                            if (firstContext == null) {
+                                close()
+                            } else {
+                                firstContext.close()
+                            }
                         }
                     }
                     connectFuture.addListener {

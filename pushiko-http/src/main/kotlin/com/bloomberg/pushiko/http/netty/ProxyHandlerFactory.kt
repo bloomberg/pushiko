@@ -18,41 +18,45 @@ package com.bloomberg.pushiko.http.netty
 
 import com.bloomberg.pushiko.commons.slf4j.Logger
 import com.bloomberg.pushiko.netty.ktx.awaitKt
-import io.netty.channel.EventLoop
 import io.netty.handler.proxy.HttpProxyHandler
 import io.netty.resolver.AddressResolver
+import io.netty.util.NetUtil
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.SocketAddress
 
 internal sealed interface ProxyHandlerFactory {
     @Throws(IOException::class)
-    suspend fun createProxyHandler(): HttpProxyHandler
+    suspend fun createProxyHandler(): HttpProxyHandler?
 }
 
 internal class HttpProxyHandlerFactory(
-    private val eventLoop: EventLoop,
     private val resolver: AddressResolver<out SocketAddress>,
-    private val socketAddress: InetSocketAddress
+    private val refreshResolvedHostnames: Boolean = true,
+    private val socketAddressProvider: suspend () -> InetSocketAddress?
 ) : ProxyHandlerFactory {
     private val logger = Logger()
 
-    init {
-        if (!socketAddress.isUnresolved) {
-            logger.info("Socket address is already resolved: {}", socketAddress)
+    override suspend fun createProxyHandler(): HttpProxyHandler? {
+        currentCoroutineContext().ensureActive()
+        val socketAddress = socketAddressProvider() ?: return null
+        val host = socketAddress.hostString
+        val isIpLiteral = NetUtil.isValidIpV4Address(host) || NetUtil.isValidIpV6Address(host)
+        // A resolved hostname is a DNS snapshot. Resolve it again for each replacement connection; hostString
+        // preserves that hostname without performing the reverse lookup that hostName can trigger.
+        val address = if (refreshResolvedHostnames && !socketAddress.isUnresolved && !isIpLiteral) {
+            InetSocketAddress.createUnresolved(host, socketAddress.port)
+        } else {
+            socketAddress
         }
+        val resolvedAddress = if (address.isUnresolved) {
+            resolver.resolve(address).awaitKt()
+        } else {
+            address
+        }
+        logger.info("Using proxy address {}", resolvedAddress)
+        return HttpProxyHandler(resolvedAddress)
     }
-
-    override suspend fun createProxyHandler(): HttpProxyHandler = eventLoop.newPromise<HttpProxyHandler>().apply {
-        resolver.resolve(socketAddress).addListener {
-            if (it.isSuccess) {
-                val resolvedSocketAddress = it.now as SocketAddress
-                logger.info("Proxy DNS resolved to {}", resolvedSocketAddress)
-                trySuccess(HttpProxyHandler(resolvedSocketAddress))
-            } else {
-                logger.warn("Proxy DNS resolution for {} failed", socketAddress)
-                tryFailure(it.cause())
-            }
-        }
-    }.awaitKt()
 }

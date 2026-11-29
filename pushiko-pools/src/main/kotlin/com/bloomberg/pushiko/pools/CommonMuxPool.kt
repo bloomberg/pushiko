@@ -389,12 +389,14 @@ public class CommonMuxPool<R : Any, P : Poolable<R>>(
     }
 
     private fun removeFirstActivePendingAcquisition(): CancellableContinuation<Unit>? {
-        val iterator = pendingAcquisitions.iterator()
-        while (iterator.hasNext()) {
-            val continuation = iterator.next()
-            iterator.remove()
-            if (continuation.isActive) {
-                return continuation
+        if (pendingAcquisitions.isNotEmpty()) {
+            val iterator = pendingAcquisitions.iterator()
+            while (iterator.hasNext()) {
+                val continuation = iterator.next()
+                iterator.remove()
+                if (continuation.isActive) {
+                    return continuation
+                }
             }
         }
         return null

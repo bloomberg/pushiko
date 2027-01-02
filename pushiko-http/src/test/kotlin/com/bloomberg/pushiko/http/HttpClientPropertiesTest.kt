@@ -19,6 +19,7 @@ package com.bloomberg.pushiko.http
 import com.bloomberg.pushiko.http.HttpClientProperties.Companion.OptionalHttpProperties
 import com.bloomberg.pushiko.pools.PoolConfiguration
 import org.junit.jupiter.api.Test
+import java.net.InetSocketAddress
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.INFINITE
 import kotlin.time.Duration.Companion.milliseconds
@@ -160,5 +161,12 @@ internal class HttpClientPropertiesTest {
 
         assertEquals(INFINITE, properties.reaperDelay)
         assertEquals(INFINITE, properties.summaryInterval)
+    }
+
+    @Test
+    fun acceptsResolvedProxyAddress() {
+        val proxyAddress = InetSocketAddress("127.0.0.1", 8888)
+
+        assertEquals(proxyAddress, OptionalHttpProperties(unresolvedProxyAddress = proxyAddress).unresolvedProxyAddress)
     }
 }

@@ -37,7 +37,6 @@ import com.bloomberg.pushiko.http.HttpRequest
 import com.bloomberg.pushiko.http.HttpResponse
 import com.bloomberg.pushiko.http.exceptions.HttpClientClosedException
 import com.bloomberg.pushiko.http.retryAfterMillis
-import com.bloomberg.pushiko.proxies.systemHttpsProxyAddress
 import com.google.auth.oauth2.ServiceAccountCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -476,7 +475,7 @@ public class FcmClient private constructor(
 
         private var maximumRetryDelay: Duration = MAXIMUM_RETRY_DELAY_MILLIS_DEFAULT.milliseconds
 
-        private var proxyAddress: InetSocketAddress? = systemHttpsProxyAddress(FCM_HOST)
+        private var proxyAddress: InetSocketAddress? = null
 
         @Suppress("NEWER_VERSION_IN_SINCE_KOTLIN")
         @SinceKotlin(UNREACHABLE_KOTLIN_VERSION)
@@ -554,6 +553,7 @@ public class FcmClient private constructor(
                     unresolvedProxyAddress = proxyAddress
                 )
                 requiresAlpn = true
+                useSystemProxy = true
                 // Empirically Firebase Cloud Messaging closes connections after 3 HTTP pings with no requests.
                 monitorConnectionHealth = false
                 concurrentRequestWatermark(LOW_WATERMARK, HIGH_WATERMARK)

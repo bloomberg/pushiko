@@ -499,10 +499,11 @@ public class ApnsClient private constructor(
                     maximumConnectionAge = environment.maxConnectionAge(),
                     maximumConnections = maximumConnections,
                     minimumConnections = minimumConnections,
-                    unresolvedProxyAddress = proxyAddress ?: systemHttpsProxyAddress(environment.host)
+                    unresolvedProxyAddress = proxyAddress
                 )
+                useSystemProxy = true
                 monitorConnectionHealth = ApnsEnvironment.PRODUCTION === environment &&
-                    httpProperties?.unresolvedProxyAddress != null
+                    (proxyAddress != null || systemHttpsProxyAddress(environment.host) != null)
                 concurrentRequestWatermark(
                     low = DEFAULT_REQUESTS_WATER_MARK_LOW,
                     high = DEFAULT_REQUESTS_WATER_MARK_HIGH

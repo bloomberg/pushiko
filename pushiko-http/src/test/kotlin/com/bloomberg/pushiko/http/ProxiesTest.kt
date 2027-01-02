@@ -17,14 +17,28 @@
 package com.bloomberg.pushiko.http
 
 import com.bloomberg.pushiko.proxies.systemHttpsProxyAddress
+import com.bloomberg.pushiko.proxies.SystemProxyHttpProperties
+import com.bloomberg.pushiko.http.HttpClientProperties.Companion.OptionalHttpProperties
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
+@ResourceLock("JVM_PROXY_SELECTOR")
 internal class ProxiesTest {
+    private val previousSelector = ProxySelector.getDefault()
+    private val previousProxyHost = System.getProperty("https.proxyHost")
+    private val previousProxyPort = System.getProperty("https.proxyPort")
     @BeforeEach
     fun setUp() {
         System.setProperty("https.proxyHost", "localhost")
@@ -33,8 +47,9 @@ internal class ProxiesTest {
 
     @AfterEach
     fun tearDown() {
-        System.clearProperty("https.proxyHost")
-        System.clearProperty("https.proxyPort")
+        ProxySelector.setDefault(previousSelector)
+        restoreProperty("https.proxyHost", previousProxyHost)
+        restoreProperty("https.proxyPort", previousProxyPort)
     }
 
     @Test
@@ -59,6 +74,82 @@ internal class ProxiesTest {
             assertNotNull(this)
             assertEquals("localhost", hostName)
             assertEquals(8888, port)
+        }
+    }
+
+    @Test
+    fun resolvedSystemHttpsProxyPreservesSelectorOrder() {
+        val previous = ProxySelector.getDefault()
+        val first = InetSocketAddress("127.0.0.1", 8888)
+        val second = InetSocketAddress.createUnresolved("proxy.example", 9999)
+        ProxySelector.setDefault(FixedProxySelector(listOf(
+            Proxy(Proxy.Type.HTTP, first),
+            Proxy(Proxy.Type.HTTP, second)
+        )))
+        try {
+            systemHttpsProxyAddress("api.push.apple.com").apply {
+                assertNotNull(this)
+                assertFalse(isUnresolved)
+                assertEquals(first, this)
+            }
+        } finally {
+            ProxySelector.setDefault(previous)
+        }
+    }
+
+    private class FixedProxySelector(private val proxies: List<Proxy>) : ProxySelector() {
+        override fun select(uri: URI): List<Proxy> = proxies
+
+        override fun connectFailed(uri: URI, socketAddress: SocketAddress, exception: IOException) = Unit
+    }
+
+    @Test
+    fun systemProxyRefreshesAfterResolvedIpIsRetired() {
+        val retiredAddress = InetSocketAddress("127.0.0.1", 8888)
+        val replacementAddress = InetSocketAddress("127.0.0.2", 8888)
+        val properties = SystemProxyHttpProperties(OptionalHttpProperties(), "api.push.apple.com")
+        ProxySelector.setDefault(FixedProxySelector(listOf(Proxy(Proxy.Type.HTTP, retiredAddress))))
+        assertEquals(retiredAddress, properties.unresolvedProxyAddress)
+
+        ProxySelector.setDefault(FixedProxySelector(listOf(Proxy(Proxy.Type.HTTP, replacementAddress))))
+
+        assertEquals(replacementAddress, properties.unresolvedProxyAddress)
+    }
+
+    @Test
+    fun systemProxyCanSwitchToDirectConnections() {
+        val properties = SystemProxyHttpProperties(OptionalHttpProperties(), "api.push.apple.com")
+        val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 8888))
+        ProxySelector.setDefault(FixedProxySelector(listOf(proxy)))
+        assertNotNull(properties.unresolvedProxyAddress)
+
+        ProxySelector.setDefault(FixedProxySelector(listOf(Proxy.NO_PROXY, proxy)))
+
+        assertNull(properties.unresolvedProxyAddress)
+    }
+
+    @Test
+    fun absentProxySelectorMeansDirectConnection() {
+        ProxySelector.setDefault(null)
+
+        assertNull(systemHttpsProxyAddress("api.push.apple.com"))
+    }
+
+    @Test
+    fun explicitProxyOverridesSystemProxy() {
+        val explicitAddress = InetSocketAddress.createUnresolved("explicit.example", 8888)
+        val properties = SystemProxyHttpProperties(
+            OptionalHttpProperties(unresolvedProxyAddress = explicitAddress), "api.push.apple.com"
+        )
+
+        assertEquals(explicitAddress, properties.unresolvedProxyAddress)
+    }
+
+    private fun restoreProperty(name: String, value: String?) {
+        if (value == null) {
+            System.clearProperty(name)
+        } else {
+            System.setProperty(name, value)
         }
     }
 }
